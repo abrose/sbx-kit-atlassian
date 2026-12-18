@@ -1,0 +1,8 @@
+#!/bin/sh
+# twg of sbx-kit-atlassian: refreshes twg's tenant cache entry of the site in TWG_SITE when it is older than 20 hours,
+# then runs the pinned twg. twg keeps an entry 24 hours and then looks the site up on a path that the sbx proxy
+# blocks ("Could not resolve site"), so a sandbox that runs for days would lose twg.
+case "${TWG_SITE:-}" in
+  *.atlassian.net) sbx-atlassian-cache --max-age 72000 "$TWG_SITE" >/dev/null 2>&1 || true ;;
+esac
+exec /usr/local/libexec/sbx-kit-atlassian/twg "$@"

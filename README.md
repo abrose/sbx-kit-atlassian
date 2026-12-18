@@ -18,7 +18,9 @@ sets the login on each request, and the VM holds no token.
 - `acli` from the signed apt repo of Atlassian, logged in to each site at each start.
 - `twg` 1.6.1, pinned and checked against its SHA-256. The kit does not run the vendor install script and does not
   record the terms consent of `twg`.
-- The `twg` skills for Claude: `twg`, `twg-jira`, `twg-confluence`, `twg-setup`.
+- The `twg` skills for Claude: `twg`, `twg-jira`, `twg-confluence`. The skill `twg-setup` is quarantined: it would
+  upgrade twg, log it in or record the consent.
+- A `twg` wrapper that keeps twg's site cache fresh, so twg keeps working in a sandbox that runs for days.
 - Instructions for the agent: the sites, which tool for which task, and the rules below.
 - Network rules: the sites, `api.atlassian.com` and `teamwork-graph.atlassian.com` over HTTPS only.
 

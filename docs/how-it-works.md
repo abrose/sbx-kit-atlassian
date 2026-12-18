@@ -34,11 +34,23 @@ With `site2` at its default, `api.atlassian.com` has two entries. The first one 
 
 1. acli from the signed apt repo of Atlassian. Only the acli list is updated. `HOME=/root acli --version` keeps acli
    from making a root-owned config folder under the agent's home (F68).
-2. twg 1.6.1 from `teamwork-graph.atlassian.com`, checked against its SHA-256. The vendor script is not run: its last
-   step records the terms consent (F62).
+2. twg 1.6.1 from `teamwork-graph.atlassian.com`, checked against its SHA-256, into
+   `/usr/local/libexec/sbx-kit-atlassian/twg`. The vendor script is not run: its last step records the terms consent
+   (F62).
 3. The log file `/var/log/sbx-kit-atlassian.log`, owned by agent.
 4. twg's skills for Claude, `twg skills install --agent claude` as agent. They ship in the binary: no network (F70).
-   With a read-only `~/.claude/skills` (sbx's default skill mount), the hook logs a line and the create goes on.
+   Then `twg skills quarantine twg-setup --yes`: that skill installs, upgrades and logs in twg. With a read-only
+   `~/.claude/skills` (sbx's default skill mount), the hook logs a line and the create goes on.
+
+## The recipe: the twg wrapper
+
+`atlassian.dockerfile` ships two scripts from `files/usr/local/bin`:
+
+- `sbx-atlassian-cache [--max-age <seconds>] <site>...` writes twg's tenant cache entries of each site (below). It
+  prints `<site> tenant cache: ok`, `fresh` or `failed (<reason>)`, and logs `ok` only when every entry is written.
+- `twg` is the wrapper on `PATH`. twg 1.6.1 keeps a cache entry 24 hours. After that it looks the site up on a path
+  that the sbx proxy blocks, and fails with "Could not resolve site". So the wrapper refreshes the entry of the site
+  in `TWG_SITE` when it is older than 20 hours, then runs the pinned twg.
 
 A create from a template runs these again (F59). An installed acli and the pinned twg stay.
 
@@ -46,8 +58,8 @@ A create from a template runs these again (F59). An installed acli and the pinne
 
 For `site`, and for `site2` when it is not `api.atlassian.com`:
 
-1. **twg's tenant cache.** The hook reads the cloud id from `https://<site>/_edge/tenant_info` and writes it to
-   `~/.config/twg/tenant-contexts/`. twg then needs no login to find the site (F62).
+1. **twg's tenant cache.** `sbx-atlassian-cache <site>` reads the cloud id from `https://<site>/_edge/tenant_info`
+   and writes it to `~/.config/twg/tenant-contexts/`. twg then needs no lookup of its own (F62).
 2. **acli's login.** `acli jira auth login --site <site> --email <email> --token` with the fixed word
    `proxy-managed` as the token. The proxy sets the real login (F69).
 

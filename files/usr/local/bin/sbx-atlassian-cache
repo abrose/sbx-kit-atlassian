@@ -1,0 +1,56 @@
+#!/bin/sh
+# sbx-atlassian-cache [--max-age <seconds>] <site>...
+# Writes twg's tenant cache entries of each site: its cloud id, from https://<site>/_edge/tenant_info through the sbx
+# proxy. twg then needs no lookup of its own, which the proxy blocks (F62). twg keeps an entry 24 hours (twg 1.6.1).
+# With --max-age, an entry younger than that many seconds stays as it is.
+# Prints one line per site: "<site> tenant cache: ok", "... fresh" or "... failed (<reason>)". Exit 1 if one failed.
+set -u
+ep=https://api.atlassian.com/graphql
+dir=$HOME/.config/twg/tenant-contexts/$(printf %s "$ep" | sha256sum | cut -c1-64)
+max=""
+if [ "${1:-}" = --max-age ]; then
+  max=${2:-}
+  shift 2 || exit 2
+fi
+
+key() { printf %s "$1" | sha256sum | cut -c1-64; }
+
+# fresh <file>: the entry was fetched less than $max seconds ago
+fresh() {
+  at=$(jq -r '.cloudIdFetchedAt // 0' "$1" 2>/dev/null) || return 1
+  now=$(($(date +%s) * 1000))
+  [ "$at" -le "$now" ] 2>/dev/null && [ $((now - at)) -lt $((max * 1000)) ]
+}
+
+# put <key> <site> <cloud id> <ms>: one entry, written whole (a temporary file and mv)
+put() {
+  f=$dir/$(key "$1").json
+  printf '{"version":1,"endpoint":"%s","key":"%s","site":"%s","cloudId":"%s","cloudIdFetchedAt":%s,"fetchedAt":%s}' \
+    "$ep" "$1" "$2" "$3" "$4" "$4" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null && return 0
+  rm -f "$f.$$" 2>/dev/null
+  return 1
+}
+
+rc=0
+for s in "$@"; do
+  if [ -n "$max" ] && [ -f "$dir/$(key "$s").json" ] && fresh "$dir/$(key "$s").json"; then
+    echo "$s tenant cache: fresh"
+    continue
+  fi
+  body=$(curl -fsS --connect-timeout 10 --max-time 20 "https://$s/_edge/tenant_info" 2>&1)
+  id=$(printf '%s\n' "$body" | sed -n 's/.*"cloudId":"\([^"]*\)".*/\1/p' | head -1)
+  if [ -z "$id" ]; then
+    why=$(printf '%s\n' "$body" | LC_ALL=C tr -cd '[:print:]\n' | grep -v '^$' | tail -1 | cut -c1-120)
+    echo "$s tenant cache: failed (${why:-no cloud id})"
+    rc=1
+    continue
+  fi
+  now=$(($(date +%s) * 1000))
+  if mkdir -p "$dir" 2>/dev/null && put "$s" "$s" "$id" "$now" && put "cloud-id:$id" "$s" "$id" "$now"; then
+    echo "$s tenant cache: ok"
+  else
+    echo "$s tenant cache: failed (cannot write $dir)" | sed "s|$HOME|~|"
+    rc=1
+  fi
+done
+exit "$rc"

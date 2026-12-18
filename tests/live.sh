@@ -5,6 +5,7 @@
 #
 #   LIVE_SITE=<name>.atlassian.net [LIVE_SITE2=<name2>.atlassian.net] LIVE_EMAIL=<email> bash tests/live.sh up
 #   bash tests/live.sh run       (the checks; can run again)
+#   bash tests/live.sh restart   (a stop and a start, a new acli login per site, then the checks again)
 #   bash tests/live.sh rm        (removes the sandbox and lists the secrets left)
 #
 # LIVE_SITE2 empty: the one-site form (site2 at its default). LIVE_TOKEN_PATH: the gopass path of the token, default
@@ -20,7 +21,7 @@ site_re='^[a-z0-9][a-z0-9-]*\.atlassian\.net$'
 email_re='^[^[:space:]@'\''"]+@[^[:space:]@'\''"]+$'
 
 usage() {
-  sed -n '6,8p' "$0" | sed 's/^# *//' >&2
+  sed -n '6,9p' "$0" | sed 's/^# *//' >&2
   exit 2
 }
 
@@ -139,14 +140,46 @@ up() {
 
 run() {
   local rc=0
-  SITE=$(sbx exec "$name" bash -c '. "$HOME/.live-atlassian.env"; printf %s "$SITE"')
-  SITE2=$(sbx exec "$name" bash -c '. "$HOME/.live-atlassian.env"; printf %s "$SITE2"')
-  EMAIL=$(sbx exec "$name" bash -c '. "$HOME/.live-atlassian.env"; printf %s "$EMAIL"')
+  load
   echo "== $name ($([ -n "$SITE2" ] && echo two sites || echo one site))"
   sbx exec "$name" bash -c "$(declare -f vm_checks); vm_checks" 2>&1 | mask || rc=$?
   echo "$ sbx policy log $name (masked, blocked hosts)"
   sbx policy log "$name" 2>&1 | mask | sed -n '/BLOCKED/,/ALLOWED/p' | sed '$d'
   return "$rc"
+}
+
+# restart: a stop and a start; each site gets one more "acli login: ok" line, then the checks run again
+restart() {
+  local s before after fails=0 counts=()
+  load
+  # bash 3.2 on the Mac: no associative arrays; the counts follow the order of the sites
+  for s in "$SITE" ${SITE2:+"$SITE2"}; do
+    counts+=("$(oks "$s")")
+  done
+  echo "$ sbx stop $name; sbx exec $name true"
+  sbx stop "$name" >/dev/null 2>&1 || true
+  sbx exec "$name" true
+  for s in "$SITE" ${SITE2:+"$SITE2"}; do
+    before=${counts[0]} after=$(oks "$s")
+    counts=("${counts[@]:1}")
+    if [ "$after" = $((before + 1)) ]; then echo "PASS $s: the start logged acli in again" | mask; else
+      echo "FAIL $s: the start logged acli in again ($before, then $after ok lines)" | mask
+      fails=$((fails + 1))
+    fi
+  done
+  run && [ "$fails" = 0 ]
+}
+
+# oks <site>: the count of "acli login: ok" lines of the site in the kit log
+oks() {
+  sbx exec "$name" grep -cxF "sbx-kit-atlassian: $1 acli login: ok" /var/log/sbx-kit-atlassian.log || true
+}
+
+# load: the sites and the email of the run, from the VM
+load() {
+  SITE=$(sbx exec "$name" bash -c '. "$HOME/.live-atlassian.env"; printf %s "$SITE"')
+  SITE2=$(sbx exec "$name" bash -c '. "$HOME/.live-atlassian.env"; printf %s "$SITE2"')
+  EMAIL=$(sbx exec "$name" bash -c '. "$HOME/.live-atlassian.env"; printf %s "$EMAIL"')
 }
 
 remove() {
@@ -158,6 +191,7 @@ remove() {
 case "${1:-}" in
   up) up ;;
   run) run ;;
+  restart) restart ;;
   rm) remove ;;
   *) usage ;;
 esac

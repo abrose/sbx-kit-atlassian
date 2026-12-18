@@ -100,8 +100,9 @@ startup() {
   check "the kit log is owned by agent, mode 644$s" "[ \"\$(stat -c '%U %a' $kit_log)\" = 'agent 644' ]"
   check "$n tenant cache line(s) for the site, ok$s" \
     "[ \"\$(grep -c '^sbx-kit-atlassian: $site tenant cache: ok\$' $kit_log)\" = $n ]"
-  check "$n acli login line(s) for the site, failed with a reason$s" \
-    "[ \"\$(grep -c '^sbx-kit-atlassian: $site acli login: failed (.\{1,\})\$' $kit_log)\" = $n ]"
+  # The 401 of the site, not any other failure (a root-owned config gives "permission denied", F68).
+  check "$n acli login line(s) for the site, failed with the site's 401$s" \
+    "[ \"\$(grep -c '^sbx-kit-atlassian: $site acli login: failed (Error: authentication failed)\$' $kit_log)\" = $n ]"
   check "the kit log holds only printable text (no spinner of acli)$s" "! LC_ALL=C grep -q '[^[:print:]]' $kit_log"
   check "no line for api.atlassian.com (site2 at its default)$s" "! grep -q api\\.atlassian\\.com $kit_log"
   check "two tenant cache files with a cloud id$s" \
@@ -137,6 +138,10 @@ for skill in twg twg-jira twg-confluence; do
 done
 check "no Claude setting runs a transcript upload" \
   '! grep -q -s session-transcript "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json"'
+# twg-setup installs, upgrades and logs in twg: against the pinned twg, the proxy's login and the owner's consent.
+check "the skill twg-setup is quarantined" \
+  '[ ! -e "$HOME/.claude/skills/twg-setup" ] &&
+   twg skills list -o json | jq -e "[.. | objects | select(.name? == \"twg-setup\") | .quarantined] | any"'
 
 echo "== agent context"
 ctx='f=$(grep -lsx "# Atlassian" "$HOME"/.claude/kits-agent-context/*.md) && [ -n "$f" ]'
@@ -144,12 +149,33 @@ check "the agent context of the kit is there" "$ctx"
 check "the agent context names the site" "$ctx && grep -qF '\`$site\`' \$f"
 check "the agent context says how to reach the second site" "$ctx && grep -qF 'TWG_SITE=' \$f"
 check "the agent context gives a bounded JQL" "$ctx && grep -qF 'created >= -30d' \$f"
+check "the agent context forbids twg consent and a new twg" "$ctx && grep -qF 'twg consent' \$f && grep -qi 'pinned' \$f"
+
+# The fetch time of the site's cache entry, in ms
+fetched_at="jq -r .cloudIdFetchedAt $tenant_dir/\$(printf %s $site | sha256sum | cut -c1-64).json"
+
+echo "== twg's tenant cache"
+# twg keeps an entry 24 hours, then looks the site up on a path the sbx proxy blocks (twg 1.6.1). The kit's twg
+# wrapper refreshes an entry older than 20 hours before it runs twg.
+check "twg resolves the site with a cache entry of 25 hours ago" \
+  "for f in $tenant_dir/*.json; do t=\$(( (\$(date +%s) - 90000) * 1000 ));
+     jq -c --argjson t \$t '.cloudIdFetchedAt = \$t | .fetchedAt = \$t' \$f >\$f.new && mv \$f.new \$f; done
+   twg confluence space list --limit 1 -o json >/tmp/twg.out 2>&1
+   ! grep -q 'Could not resolve site' /tmp/twg.out &&
+   [ \$(( \$(date +%s) * 1000 - \$($fetched_at) )) -lt 600000 ]"
+check "a cache entry that cannot be written gives a failed line, not ok" \
+  "chmod a-w $tenant_dir; out=\$(sbx-atlassian-cache $site); chmod u+w $tenant_dir; echo \"\$out\";
+   [ \"\$out\" != '$site tenant cache: ok' ] && echo \"\$out\" | grep -q '^$site tenant cache: failed ('"
 
 echo "== startup hook"
 startup 1 ""
-sbx stop "$name" >>"$log" 2>&1
-sbx exec "$name" true >>"$log" 2>&1
+{
+  sbx exec "$name" sh -c "$fetched_at >\$HOME/.check-fetched-at" || true
+  sbx stop "$name" || true
+  sbx exec "$name" true || true
+} >>"$log" 2>&1
 startup 2 " (after stop and start)"
+check "the start rewrote the tenant cache" "[ \$($fetched_at) -gt \$(cat \$HOME/.check-fetched-at) ]"
 
 # sbx's default skill mount: ~/.claude/skills is the Mac's skill store, read-only (F70). The create must not fail.
 echo "== create $mount (the default skill mount)"

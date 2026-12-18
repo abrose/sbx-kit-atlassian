@@ -42,5 +42,7 @@ This is guidance, not a lock.
 
 - The kit does not run the vendor install script of twg and does not record the terms consent (`twg consent`). That
   is your decision.
-- twg's skills ship in the binary. Probe F70 found no Claude hook and no transcript upload from them.
+- twg's skills ship in the binary. Probe F70 found no Claude hook and no transcript upload from them. The kit
+  quarantines `twg-setup`, which installs, upgrades and logs in twg, and the agent context forbids a new twg and
+  `twg consent`. This is guidance, not a lock: `teamwork-graph.atlassian.com` stays open, as twg calls it.
 - twg calls Atlassian's analytics host `as.atlassian.com`; the rules block it, with no harm to twg (F68, F70).

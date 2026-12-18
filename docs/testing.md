@@ -19,11 +19,14 @@ It needs the base image `sbx-stack-base:1` (run `build.sh` in `sbx-stack-base` f
   token.
 - The rules: the site answers; `api.atlassian.com` is reached; plain HTTP to the site and another `atlassian.net`
   site get the proxy's 403.
-- twg's skills: installed for twg and for Claude; no Claude setting runs a transcript upload.
-- The agent context: the site, `TWG_SITE=` and a bounded JQL.
+- twg's skills: installed for twg and for Claude; `twg-setup` quarantined; no Claude setting runs a transcript upload.
+- The agent context: the site, `TWG_SITE=`, a bounded JQL, and no new twg or `twg consent`.
+- twg's tenant cache: with entries backdated by 25 hours, twg still resolves the site and the wrapper refreshes the
+  entry; an entry that cannot be written gives a `failed` line, not `ok`.
 - The startup hook: the log file (agent, 644, printable text); the tenant cache line `ok` and two cache files; the
-  acli login line `failed (...)`, because with no binding the site answers 401; no line for `site2` at its default.
-  After a stop and a start: a second pair of lines, acli's config still owned by agent.
+  acli login line `failed (Error: authentication failed)`, the 401 of the site with no binding; no line for `site2`
+  at its default. After a stop and a start: a second pair of lines, a newer cache entry, acli's config still owned by
+  agent.
 - The default skill mount (`check-atlassian-mount`): the create works, and the log says the skills are skipped.
 
 The login path with a token is not covered here. The live test covers it.
@@ -37,6 +40,7 @@ The output masks the sites and the email.
 ```bash
 LIVE_SITE=<name>.atlassian.net LIVE_SITE2=<name2>.atlassian.net LIVE_EMAIL=<email> bash tests/live.sh up
 bash tests/live.sh run
+bash tests/live.sh restart   # a stop and a start: one more "acli login: ok" per site, then the checks again
 bash tests/live.sh rm
 ```
 
