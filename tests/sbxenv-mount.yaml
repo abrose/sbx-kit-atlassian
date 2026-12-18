@@ -1,0 +1,12 @@
+# As tests/sbxenv.yaml, with sbx's default skill mount: ~/.claude/skills is the Mac's skill store, read-only (F70).
+schemaVersion: "1"
+agent: claude
+kits:
+  - docker.io/sbx/claude:latest
+  - source: ..
+    args:
+      site: ecosystem.atlassian.net
+      email: a@example.test
+sandboxOptions:
+  template: sbx-stack-base:1              # the base image, loaded by build.sh in sbx-stack-base
+  pullPolicy: never

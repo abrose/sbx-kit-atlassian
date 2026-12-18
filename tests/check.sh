@@ -10,12 +10,15 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 name=check-atlassian
 env_file=$repo/tests/sbxenv.yaml
+mount=check-atlassian-mount
+mount_file=$repo/tests/sbxenv-mount.yaml
 site=ecosystem.atlassian.net
 log=$(mktemp)
 fails=0
 
 remove_all() {
-  sbx env rm --force --no-input --name "$name" "$env_file" >/dev/null 2>&1 || true
+  sbx env rm --force --no-input --name check-atlassian "$env_file" >/dev/null 2>&1 || true
+  sbx env rm --force --no-input --name "$mount" "$mount_file" >/dev/null 2>&1 || true
 }
 
 cleanup() {
@@ -125,11 +128,33 @@ reached "api.atlassian.com is reached" "-X POST https://api.atlassian.com/graphq
 blocked "plain HTTP to the site is blocked" "http://$site/"
 blocked "another atlassian.net site is blocked" "https://other-site-f.atlassian.net/"
 
+echo "== twg skills"
+check "the kit log says the twg skills are installed" "grep -qx 'sbx-kit-atlassian: twg skills: ok' $kit_log"
+for skill in twg twg-jira twg-confluence; do
+  # Not 'twg skills list': it names the skills of the bundle also before an install.
+  check "twg installed the skill $skill" "[ -f \"\$HOME/.config/twg/skills/$skill/SKILL.md\" ]"
+  check "Claude finds the skill $skill" "[ -f \"\$HOME/.claude/skills/$skill/SKILL.md\" ]"
+done
+check "no Claude setting runs a transcript upload" \
+  '! grep -q -s session-transcript "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json"'
+
 echo "== startup hook"
 startup 1 ""
 sbx stop "$name" >>"$log" 2>&1
 sbx exec "$name" true >>"$log" 2>&1
 startup 2 " (after stop and start)"
+
+# sbx's default skill mount: ~/.claude/skills is the Mac's skill store, read-only (F70). The create must not fail.
+echo "== create $mount (the default skill mount)"
+if sbx env create --force --no-input --name "$mount" "$mount_file" >>"$log" 2>&1; then
+  pass "a create with the default skill mount works"
+  name=$mount
+  check "the kit log says the skills are skipped on a read-only target" \
+    "grep -q '^sbx-kit-atlassian: twg skills: skipped (' $kit_log"
+  name=check-atlassian
+else
+  fail "a create with the default skill mount works"
+fi
 
 [ "$fails" -eq 0 ] || { echo "== $fails failed; the log:"; tail -40 "$log"; }
 [ "$fails" -eq 0 ]

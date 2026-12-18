@@ -82,6 +82,29 @@ capabilities:
             [ -f "$l" ] || install -m 0644 -o 1000 -g 1000 /dev/null "$l"
           user: "0"
           description: The log of the startup hook, owned by agent
+        # twg's skills for Claude, from the installed twg: they ship in the binary, so no network rule; no consent and
+        # no Claude hook (F70). With sbx's default skill mount, ~/.claude/skills is the Mac's store and read-only:
+        # then the hook logs a line and the create goes on (project files set sandboxOptions.skills to "off").
+        - command: |
+            set -u
+            log=/var/log/sbx-kit-atlassian.log
+            note() { echo "sbx-kit-atlassian: $*" >>"$log"; }
+            mkdir -p "$HOME/.claude/skills" 2>/dev/null
+            if [ ! -w "$HOME/.claude/skills" ]; then
+              note 'twg skills: skipped (~/.claude/skills is read-only; set sandboxOptions.skills to "off")'
+              exit 0
+            fi
+            rc=0
+            out=$(TWG_BACKGROUND_UPDATE_CHECK=0 timeout 120 twg skills install --agent claude 2>&1) || rc=$?
+            if [ "$rc" = 0 ]; then
+              note "twg skills: ok"
+            else
+              why=$(printf '%s\n' "$out" | LC_ALL=C tr -cd '[:print:]\n' | sed 's/^ *//' | grep -v '^$' | tail -1 | cut -c1-160)
+              note "twg skills: failed (${why:-exit $rc})"
+            fi
+            exit 0
+          user: agent
+          description: twg's skills for Claude (twg, twg-jira, twg-confluence, twg-setup); a read-only target is skipped
       # For each real site: twg's tenant cache (the cloud id of the site, F62) and acli's login. The login token is a
       # fixed word: the proxy sets the real login on each request (F69). A site that does not answer gets a log line
       # and does not stop the start. site2 at its default (api.atlassian.com) is no site and is skipped.
