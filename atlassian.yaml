@@ -1,0 +1,112 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Atlassian
+description: acli and twg for one or two Atlassian Cloud sites (Jira, Confluence, Rovo search). The sbx proxy sets the API token as a Basic login, so the token stays on the Mac
+kind: mixin
+version: "0.1.0"
+
+args:
+  site:
+    # An exact site host only: anyone can make a site under atlassian.net, so no wildcard (F62).
+    pattern: '^[a-z0-9][a-z0-9-]*\.atlassian\.net$'
+    description: The Atlassian site host, for example <name>.atlassian.net. twg uses it by default
+    env: TWG_SITE
+  site2:
+    # api.atlassian.com stands for "no second site": an empty host arg fails validation (F38).
+    default: api.atlassian.com
+    pattern: '^([a-z0-9][a-z0-9-]*\.atlassian\.net|api\.atlassian\.com)$'
+    description: 'A second site host of the same account. Default api.atlassian.com: no second site'
+  email:
+    # No space, quote or second @: the startup hook puts it in a command, the proxy in the Basic login.
+    pattern: '^[^[:space:]@''"]+@[^[:space:]@''"]+$'
+    description: The email of the Atlassian account, the username of the Basic login
+  service:
+    default: atlassian
+    pattern: '^[a-z][a-z0-9-]{0,30}$'
+    description: The name of the kit credential. The project file binds the token to it
+  # Fixed env for twg: no login of its own (the proxy sets it, F69) and no update check (a blocked host).
+  twgAuthDisabled:
+    default: "1"
+    pattern: '^1$'
+    description: Fixed. twg sends no Authorization header; the sbx proxy sets the login
+    env: TWG_AUTH_DISABLED
+  twgUpdateCheck:
+    default: "0"
+    pattern: '^0$'
+    description: Fixed. twg does not look for a new version in the background
+    env: TWG_BACKGROUND_UPDATE_CHECK
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # acli from the signed apt repo of Atlassian. Only the acli list is updated: the base sources stay closed.
+        # A create from a template runs this again (F59): an installed acli stays.
+        - command: |
+            set -eu
+            if command -v acli >/dev/null; then HOME=/root acli --version; exit 0; fi
+            command -v apt-get >/dev/null || { echo "sbx-kit-atlassian: no apt-get in the base" >&2; exit 1; }
+            install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 https://acli.atlassian.com/gpg/public-key.asc \
+              -o /etc/apt/keyrings/acli-archive-keyring.asc
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/acli-archive-keyring.asc] https://acli.atlassian.com/linux/deb stable main" \
+              >/etc/apt/sources.list.d/acli.list
+            apt-get update -o Dir::Etc::sourcelist=sources.list.d/acli.list -o Dir::Etc::sourceparts=- \
+              -o APT::Get::List-Cleanup=0
+            apt-get install -y --no-install-recommends acli
+            # HOME=/root: acli writes its config folder at each start; as root under the agent's HOME, that folder
+            # is root-owned and the agent's 'acli jira auth login' fails (F68).
+            HOME=/root acli --version
+          user: "0"
+          description: Installs acli from the signed apt repo of Atlassian
+        # twg pinned to one release and checked against its SHA-256 (from SHA256SUMS-v1.6.1). The vendor script is not
+        # run: its last step records the terms consent, which is the owner's decision (F62).
+        - command: |
+            set -eu
+            v=1.6.1
+            sum=085be47389c61293733f80a7dbf75899b81678042a22f2e2665527c817d5a28d
+            # A create from a template runs this again (F59): the pinned twg stays.
+            [ "$(/usr/local/bin/twg --version 2>/dev/null | head -1)" != "$v" ] || exit 0
+            [ "$(uname -m)" = aarch64 ] || { echo "sbx-kit-atlassian: twg is pinned for arm64 only" >&2; exit 1; }
+            tmp=$(mktemp)
+            curl -fsSL --connect-timeout 10 --max-time 300 --retry 2 \
+              "https://teamwork-graph.atlassian.com/cli/twg-linux-arm64-v$v" -o "$tmp"
+            echo "$sum  $tmp" | sha256sum -c -
+            install -m 0755 "$tmp" /usr/local/bin/twg
+            rm -f "$tmp"
+            /usr/local/bin/twg --version
+          user: "0"
+          description: Installs twg 1.6.1 with a SHA-256 check, without the consent step of the vendor script
+
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      install:
+        allow:
+          - hosts: [acli.atlassian.com, teamwork-graph.atlassian.com]
+            methods: [GET, HEAD]
+      runtime:
+        allow:
+          - "${{ kit.args.site }}"
+          - "${{ kit.args.site2 }}"
+          - api.atlassian.com                 # twg: the GraphQL gateway (F62)
+          - teamwork-graph.atlassian.com      # twg: called at run time (F62)
+        # The proxy sets the login on every request to these hosts: plain HTTP would carry it in clear text.
+        deny:
+          - hosts: ["${{ kit.args.site }}:80", "${{ kit.args.site2 }}:80", "api.atlassian.com:80"]
+            methods: [ANY]
+
+  # The VM sees a fixed value in SBX_ATLASSIAN_TOKEN, never the token. The proxy sets
+  # Authorization: Basic base64(<email>:<token>) on each host and replaces the client's own header (F69).
+  # With site2 at its default, api.atlassian.com has two entries; the first applies, and both are the same (F65).
+  - type: com.docker.sandbox/credential@1
+    description: The Atlassian API token for acli and twg
+    config:
+      service: "${{ kit.args.service }}"
+      phase: runtime
+      apiKey:
+        name: SBX_ATLASSIAN_TOKEN
+        proxyManaged: true
+        inject:
+          - {domain: "${{ kit.args.site }}", scheme: basic, username: "${{ kit.args.email }}"}
+          - {domain: "${{ kit.args.site2 }}", scheme: basic, username: "${{ kit.args.email }}"}
+          - {domain: api.atlassian.com, scheme: basic, username: "${{ kit.args.email }}"}

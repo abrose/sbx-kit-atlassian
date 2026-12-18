@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Creates the sandbox check-atlassian from tests/sbxenv.yaml, asserts with sbx exec and on the Mac, and removes it.
+# It needs no token: it uses the public site ecosystem.atlassian.net (F62), binds no credential and sets no secret.
+# The login path with a real token is the owner's live test (tests/live.sh). Run build.sh in sbx-stack-base first.
+# KEEP=1 leaves the sandbox for a look after a failure.
+# The single-quoted check commands expand in the sandbox's shell, not here.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+name=check-atlassian
+env_file=$repo/tests/sbxenv.yaml
+site=ecosystem.atlassian.net
+log=$(mktemp)
+fails=0
+
+remove_all() {
+  sbx env rm --force --no-input --name "$name" "$env_file" >/dev/null 2>&1 || true
+}
+
+cleanup() {
+  [ -n "${KEEP:-}" ] || remove_all
+  rm -f "$log"
+}
+trap cleanup EXIT
+
+pass() { echo "PASS $1"; }
+
+fail() {
+  echo "FAIL $1"
+  fails=$((fails + 1))
+}
+
+# check <what> <sh script>: the script runs in the sandbox
+check() {
+  if sbx exec "$name" sh -c "$2" >>"$log" 2>&1; then
+    pass "$1"
+  else
+    fail "$1"
+  fi
+}
+
+# mac <what> <command...>: the command runs on the Mac
+mac() {
+  local what=$1
+  shift
+  if "$@" >>"$log" 2>&1; then
+    pass "$what"
+  else
+    fail "$what"
+  fi
+}
+
+# mac_fails <what> <command...>: the command must fail on the Mac
+mac_fails() {
+  local what=$1
+  shift
+  if "$@" >>"$log" 2>&1; then
+    fail "$what"
+  else
+    pass "$what"
+  fi
+}
+
+# The status pair of a request through the sbx proxy: "<http code> <CONNECT code>". The proxy refuses a host with a
+# 403, as the answer to CONNECT (HTTPS) or to the request itself (plain HTTP).
+status='curl -s -m 20 -o /dev/null -w "%{http_code} %{http_connect}"'
+reached() { check "$1" "s=\$($status $2); echo \"$2: \$s\"; case \"\$s\" in 000*|403*|*\ 403) exit 1;; esac"; }
+blocked() { check "$1" "s=\$($status $2); echo \"$2: \$s\"; case \"\$s\" in 403*|*\ 403) exit 0;; esac; exit 1"; }
+
+validate() {
+  sbx kit validate "$repo" --kit-arg site=example.atlassian.net "$@"
+}
+
+echo "== the descriptor (Mac)"
+mac "the kit validates with the check's args" validate --kit-arg email=a@example.test
+mac "an email with a plus and dots passes" validate --kit-arg email=a.b+c@example.test
+mac_fails "an email with a space fails" validate --kit-arg 'email=a b@x.y'
+mac_fails "an email with a quote fails" validate --kit-arg "email=a'b@x.y"
+mac_fails "a site2 outside atlassian.net fails" validate --kit-arg email=a@example.test --kit-arg site2=evil.example.com
+
+echo "== create $name"
+if ! sbx env create --force --no-input --name "$name" "$env_file" >"$log" 2>&1; then
+  tail -20 "$log"
+  echo "FAIL create $name"
+  exit 1
+fi
+
+echo "== installs"
+check "acli's config is absent or owned by agent before the first acli run" \
+  '[ ! -e "$HOME/.config/acli" ] || [ "$(stat -c %U "$HOME/.config/acli")" = agent ]'
+check "acli runs for agent" 'acli --version'
+check "twg is 1.6.1" 'twg --version | grep -q "1\.6\.1"'
+
+echo "== env"
+check "TWG_AUTH_DISABLED is 1" '[ "${TWG_AUTH_DISABLED:-}" = 1 ]'
+check "TWG_SITE is the site" "[ \"\${TWG_SITE:-}\" = $site ]"
+check "TWG_BACKGROUND_UPDATE_CHECK is 0" '[ "${TWG_BACKGROUND_UPDATE_CHECK:-}" = 0 ]'
+check "SBX_ATLASSIAN_TOKEN is set" '[ -n "${SBX_ATLASSIAN_TOKEN:-}" ]'
+check "the env holds no Atlassian token" '[ "$(env | grep -c ATATT)" = 0 ]'
+
+echo "== network rules"
+check "the site answers 200" \
+  "[ \"\$(curl -s -m 20 -o /dev/null -w '%{http_code}' https://$site/_edge/tenant_info)\" = 200 ]"
+reached "api.atlassian.com is reached" "-X POST https://api.atlassian.com/graphql"
+blocked "plain HTTP to the site is blocked" "http://$site/"
+blocked "another atlassian.net site is blocked" "https://other-site-f.atlassian.net/"
+
+[ "$fails" -eq 0 ] || { echo "== $fails failed; the log:"; tail -40 "$log"; }
+[ "$fails" -eq 0 ]

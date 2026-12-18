@@ -1,0 +1,13 @@
+# The check's project file: the public site ecosystem.atlassian.net (F62), no binding, no token, no host command.
+schemaVersion: "1"
+agent: claude
+kits:
+  - docker.io/sbx/claude:latest
+  - source: ..
+    args:
+      site: ecosystem.atlassian.net
+      email: a@example.test
+sandboxOptions:
+  template: sbx-stack-base:1              # the base image, loaded by build.sh in sbx-stack-base
+  pullPolicy: never
+  skills: "off"
