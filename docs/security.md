@@ -32,6 +32,10 @@ request too, and it would then go out in clear text.
 Only the listed hosts are open. Another `*.atlassian.net` site, the analytics host and Sentry get the proxy's 403.
 The kit allows no wildcard: anyone can make a site under `atlassian.net`.
 
+`acli.atlassian.com` is open only while the sandbox installs acli. After that, acli's version check
+(`/api/v1/version`) gets the 403, about once per start, with no harm to acli. The host stays closed on purpose: acli
+also downloads its plugins from it, and an update notice is of no use to an agent that cannot install a new acli.
+
 ## Untrusted text
 
 The text of a Jira issue, a Confluence page or a comment comes from anyone who can write there. An agent that reads it

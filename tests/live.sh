@@ -25,7 +25,8 @@ usage() {
   exit 2
 }
 
-# mask: the sites and the email of the run become <site1>, <site2> and <email>
+# mask: the sites and the email of the run become <site1>, <site2> and <email>. Any other site becomes
+# <other-site>: sbx prints the domains that a global binding kept from an earlier run (one-site after two-site).
 mask() {
   local line
   while IFS= read -r line; do
@@ -33,7 +34,7 @@ mask() {
     [ -z "${SITE2:-}" ] || line=${line//"$SITE2"/<site2>}
     [ -z "${SITE:-}" ] || line=${line//"$SITE"/<site1>}
     printf '%s\n' "$line"
-  done
+  done | sed -E 's/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.atlassian\.net/<other-site>/g'
 }
 
 # vm_checks: runs in the VM by bash, with the values in ~/.live-atlassian.env (written by "up")
