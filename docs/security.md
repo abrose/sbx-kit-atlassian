@@ -32,9 +32,10 @@ request too, and it would then go out in clear text.
 Only the listed hosts are open. Another `*.atlassian.net` site, the analytics host and Sentry get the proxy's 403.
 The kit allows no wildcard: anyone can make a site under `atlassian.net`.
 
-`acli.atlassian.com` is open only while the sandbox installs acli. After that, acli's version check
-(`/api/v1/version`) gets the 403, about once per start, with no harm to acli. The host stays closed on purpose: acli
-also downloads its plugins from it, and an update notice is of no use to an agent that cannot install a new acli.
+`acli.atlassian.com` stays open for `GET` and `HEAD` after the install, for acli's version check at each start. The
+host also serves acli's apt repo and its plugin downloads, so a process in the VM can fetch acli programs from it at
+run time. A narrower rule needs the exact path of the version check, which is not known: `GET /api/v1/version` is
+not it. An update notice from the check is no cue to act: a new sandbox installs the newest acli.
 
 ## Untrusted text
 

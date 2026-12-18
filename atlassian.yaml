@@ -151,6 +151,9 @@ capabilities:
           - "${{ kit.args.site2 }}"
           - api.atlassian.com                 # twg: the GraphQL gateway (F62)
           - teamwork-graph.atlassian.com      # twg: called at run time (F62)
+          # acli: its version check at each start. The host also serves acli's apt repo and plugin downloads.
+          - hosts: [acli.atlassian.com]
+            methods: [GET, HEAD]
         # The proxy sets the login on every request to these hosts: plain HTTP would carry it in clear text.
         deny:
           - hosts: ["${{ kit.args.site }}:80", "${{ kit.args.site2 }}:80", "api.atlassian.com:80"]

@@ -91,9 +91,10 @@ for updates.
 |---|---|---|
 | install | `acli.atlassian.com`, `teamwork-graph.atlassian.com` | `GET`, `HEAD` |
 | runtime | `site`, `site2`, `api.atlassian.com`, `teamwork-graph.atlassian.com` | all |
+| runtime | `acli.atlassian.com` (acli's version check) | `GET`, `HEAD` |
 | runtime, denied | port 80 of `site`, `site2`, `api.atlassian.com` | all |
 
-Atlassian's analytics host, Sentry and acli's update check stay closed. Neither CLI needs them.
+Atlassian's analytics host and Sentry stay closed. Neither CLI needs them.
 
 ## Limits
 

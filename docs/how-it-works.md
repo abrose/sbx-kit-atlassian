@@ -68,8 +68,11 @@ Then it switches acli back to `site`. Each step writes one line to `/var/log/sbx
 ```text
 sbx-kit-atlassian: <site> tenant cache: ok
 sbx-kit-atlassian: <site> acli login: ok
-sbx-kit-atlassian: <site> acli login: failed (Error: authentication failed)
+sbx-kit-atlassian: <site> acli login: failed (Error: Unauthorized)
 ```
+
+The reason is acli's own last line. acli 1.3.43 words a 401 `Unauthorized`; older versions said
+`authentication failed`.
 
 A failed step does not stop the start. A failed login means that the proxy set no valid login: check the binding and
 the token.

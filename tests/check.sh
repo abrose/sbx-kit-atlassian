@@ -15,6 +15,8 @@ mount_file=$repo/tests/sbxenv-mount.yaml
 site=ecosystem.atlassian.net
 log=$(mktemp)
 fails=0
+# The policy log of sbx is kept for the sandbox name, over each remove and create: only entries from now on count.
+started=$(date +%FT%T)
 
 remove_all() {
   sbx env rm --force --no-input --name check-atlassian "$env_file" >/dev/null 2>&1 || true
@@ -100,9 +102,11 @@ startup() {
   check "the kit log is owned by agent, mode 644$s" "[ \"\$(stat -c '%U %a' $kit_log)\" = 'agent 644' ]"
   check "$n tenant cache line(s) for the site, ok$s" \
     "[ \"\$(grep -c '^sbx-kit-atlassian: $site tenant cache: ok\$' $kit_log)\" = $n ]"
-  # The 401 of the site, not any other failure (a root-owned config gives "permission denied", F68).
+  # The 401 of the site, not any other failure (a root-owned config gives "permission denied", F68). The kit installs
+  # the newest acli: 1.3.43 words the 401 "Unauthorized", older ones "authentication failed".
   check "$n acli login line(s) for the site, failed with the site's 401$s" \
-    "[ \"\$(grep -c '^sbx-kit-atlassian: $site acli login: failed (Error: authentication failed)\$' $kit_log)\" = $n ]"
+    "[ \"\$(grep -c -E '^sbx-kit-atlassian: $site acli login: failed \\(Error: (authentication failed|Unauthorized)\\)\$' \
+      $kit_log)\" = $n ]"
   check "the kit log holds only printable text (no spinner of acli)$s" "! LC_ALL=C grep -q '[^[:print:]]' $kit_log"
   check "no line for api.atlassian.com (site2 at its default)$s" "! grep -q api\\.atlassian\\.com $kit_log"
   check "two tenant cache files with a cloud id$s" \
@@ -113,6 +117,16 @@ startup() {
 
 echo "== installs"
 check "acli runs for agent" 'acli --version'
+# acli's own version check ran at the create (the startup hook's login) and at acli --version: the log of this run
+# holds no blocked entry for its host.
+policy=$(sbx policy log "$name" --json --limit 0 2>>"$log" || true)
+if jq -e --arg started "$started" \
+  '[.blocked[]? | select(.last_seen >= $started) | .host] | index("acli.atlassian.com:443") == null' \
+  <<<"$policy" >/dev/null 2>&1; then
+  pass "the policy log blocked no request of acli to acli.atlassian.com"
+else
+  fail "the policy log blocked no request of acli to acli.atlassian.com"
+fi
 check "twg is 1.6.1" 'twg --version | grep -q "1\.6\.1"'
 
 echo "== env"
@@ -128,6 +142,7 @@ check "the site answers 200" \
 reached "api.atlassian.com is reached" "-X POST https://api.atlassian.com/graphql"
 blocked "plain HTTP to the site is blocked" "http://$site/"
 blocked "another atlassian.net site is blocked" "https://other-site-f.atlassian.net/"
+reached "acli.atlassian.com is reached at run time" "https://acli.atlassian.com/linux/deb/dists/stable/Release"
 
 echo "== twg skills"
 check "the kit log says the twg skills are installed" "grep -qx 'sbx-kit-atlassian: twg skills: ok' $kit_log"

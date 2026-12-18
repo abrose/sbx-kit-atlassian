@@ -18,13 +18,15 @@ It needs the base image `sbx-stack-base:1` (run `build.sh` in `sbx-stack-base` f
 - The env: `TWG_AUTH_DISABLED`, `TWG_SITE`, `TWG_BACKGROUND_UPDATE_CHECK`, `SBX_ATLASSIAN_TOKEN`, and no Atlassian
   token.
 - The rules: the site answers; `api.atlassian.com` is reached; plain HTTP to the site and another `atlassian.net`
-  site get the proxy's 403.
+  site get the proxy's 403. acli's version check: the policy log of the run holds no blocked request to
+  `acli.atlassian.com` (from the create's acli login and `acli --version`), and the host is reached at run time.
 - twg's skills: installed for twg and for Claude; `twg-setup` quarantined; no Claude setting runs a transcript upload.
 - The agent context: the site, `TWG_SITE=`, a bounded JQL, and no new twg or `twg consent`.
 - twg's tenant cache: with entries backdated by 25 hours, twg still resolves the site and the wrapper refreshes the
   entry; an entry that cannot be written gives a `failed` line, not `ok`.
 - The startup hook: the log file (agent, 644, printable text); the tenant cache line `ok` and two cache files; the
-  acli login line `failed (Error: authentication failed)`, the 401 of the site with no binding; no line for `site2`
+  acli login line `failed (Error: Unauthorized)` (acli before 1.3.43: `authentication failed`), the 401 of the site
+  with no binding; no line for `site2`
   at its default. After a stop and a start: a second pair of lines, a newer cache entry, acli's config still owned by
   agent.
 - The default skill mount (`check-atlassian-mount`): the create works, and the log says the skills are skipped.
@@ -35,7 +37,8 @@ The login path with a token is not covered here. The live test covers it.
 
 The owner runs it: it creates a sandbox from a project file with a binding and a secret. The site names and the
 email come from the env and never stand in a file of the repo. The project file goes to `tests/out/` (git-ignored).
-The output masks the sites and the email.
+The output masks the sites and the email, and shows any other `atlassian.net` site (a domain that a global binding
+kept from an earlier run) as `<other-site>`.
 
 ```bash
 LIVE_SITE=<name>.atlassian.net LIVE_SITE2=<name2>.atlassian.net LIVE_EMAIL=<email> bash tests/live.sh up
