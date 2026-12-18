@@ -138,6 +138,13 @@ done
 check "no Claude setting runs a transcript upload" \
   '! grep -q -s session-transcript "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json"'
 
+echo "== agent context"
+ctx='f=$(grep -lsx "# Atlassian" "$HOME"/.claude/kits-agent-context/*.md) && [ -n "$f" ]'
+check "the agent context of the kit is there" "$ctx"
+check "the agent context names the site" "$ctx && grep -qF '\`$site\`' \$f"
+check "the agent context says how to reach the second site" "$ctx && grep -qF 'TWG_SITE=' \$f"
+check "the agent context gives a bounded JQL" "$ctx && grep -qF 'created >= -30d' \$f"
+
 echo "== startup hook"
 startup 1 ""
 sbx stop "$name" >>"$log" 2>&1
