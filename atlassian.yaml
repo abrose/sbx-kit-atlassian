@@ -77,6 +77,52 @@ capabilities:
             /usr/local/bin/twg --version
           user: "0"
           description: Installs twg 1.6.1 with a SHA-256 check, without the consent step of the vendor script
+        - command: |
+            l=/var/log/sbx-kit-atlassian.log
+            [ -f "$l" ] || install -m 0644 -o 1000 -g 1000 /dev/null "$l"
+          user: "0"
+          description: The log of the startup hook, owned by agent
+      # For each real site: twg's tenant cache (the cloud id of the site, F62) and acli's login. The login token is a
+      # fixed word: the proxy sets the real login on each request (F69). A site that does not answer gets a log line
+      # and does not stop the start. site2 at its default (api.atlassian.com) is no site and is skipped.
+      startup:
+        - command: |
+            set -u
+            log=/var/log/sbx-kit-atlassian.log
+            email='${{ kit.args.email }}'
+            note() { echo "sbx-kit-atlassian: $*" >>"$log"; }
+            ep=https://api.atlassian.com/graphql
+            dir=$HOME/.config/twg/tenant-contexts/$(printf %s "$ep" | sha256sum | cut -c1-64)
+            for s in '${{ kit.args.site }}' '${{ kit.args.site2 }}'; do
+              [ "$s" != api.atlassian.com ] || continue
+              id=$(curl -fsS --connect-timeout 10 --max-time 20 "https://$s/_edge/tenant_info" 2>/dev/null |
+                sed -n 's/.*"cloudId":"\([^"]*\)".*/\1/p')
+              if [ -n "$id" ] && mkdir -p "$dir"; then
+                now=$(($(date +%s) * 1000))
+                for k in "$s" "cloud-id:$id"; do
+                  printf '{"version":1,"endpoint":"%s","key":"%s","site":"%s","cloudId":"%s","cloudIdFetchedAt":%s,"fetchedAt":%s}' \
+                    "$ep" "$k" "$s" "$id" "$now" "$now" >"$dir/$(printf %s "$k" | sha256sum | cut -c1-64).json"
+                done
+                note "$s tenant cache: ok"
+              else
+                note "$s tenant cache: failed"
+              fi
+              rc=0
+              out=$(printf proxy-managed | timeout 60 acli jira auth login --site "$s" --email "$email" --token 2>&1) || rc=$?
+              if [ "$rc" = 0 ]; then
+                note "$s acli login: ok"
+              else
+                # acli draws a spinner even with no terminal: keep the last line of text, with no escape sequences.
+                why=$(printf '%s\n' "$out" | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' |
+                  LC_ALL=C tr -cd '[:print:]\n' | sed 's/^ *//' | grep -v '^$' | tail -1 | cut -c1-160)
+                note "$s acli login: failed (${why:-exit $rc})"
+              fi
+            done
+            timeout 30 acli jira auth switch --site '${{ kit.args.site }}' --email "$email" >/dev/null 2>&1 || true
+            exit 0
+          user: agent
+          env: [HTTPS_PROXY, NO_PROXY]
+          description: twg's tenant cache and acli's login for each site; failures go to /var/log/sbx-kit-atlassian.log
 
   - type: com.docker.sandbox/network-policy@2
     config:

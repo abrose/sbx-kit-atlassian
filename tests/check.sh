@@ -86,9 +86,28 @@ if ! sbx env create --force --no-input --name "$name" "$env_file" >"$log" 2>&1; 
   exit 1
 fi
 
+kit_log=/var/log/sbx-kit-atlassian.log
+# The tenant cache of twg: one folder per GraphQL endpoint, one file per key (the site and its cloud id)
+tenant_dir='$HOME/.config/twg/tenant-contexts/$(printf %s https://api.atlassian.com/graphql | sha256sum | cut -c1-64)'
+
+# startup <n> <suffix>: the startup hook ran <n> times. With no binding the site answers 401, so acli's login fails;
+# the tenant cache needs no login. site2 is at its default, api.atlassian.com, and gets no line.
+startup() {
+  local n=$1 s=$2
+  check "the kit log is owned by agent, mode 644$s" "[ \"\$(stat -c '%U %a' $kit_log)\" = 'agent 644' ]"
+  check "$n tenant cache line(s) for the site, ok$s" \
+    "[ \"\$(grep -c '^sbx-kit-atlassian: $site tenant cache: ok\$' $kit_log)\" = $n ]"
+  check "$n acli login line(s) for the site, failed with a reason$s" \
+    "[ \"\$(grep -c '^sbx-kit-atlassian: $site acli login: failed (.\{1,\})\$' $kit_log)\" = $n ]"
+  check "the kit log holds only printable text (no spinner of acli)$s" "! LC_ALL=C grep -q '[^[:print:]]' $kit_log"
+  check "no line for api.atlassian.com (site2 at its default)$s" "! grep -q api\\.atlassian\\.com $kit_log"
+  check "two tenant cache files with a cloud id$s" \
+    "[ \"\$(grep -l '\"cloudId\":\"[^\"]\{1,\}\"' $tenant_dir/*.json | wc -l)\" = 2 ]"
+  check "acli's config is absent or owned by agent$s" \
+    '[ ! -e "$HOME/.config/acli" ] || [ -z "$(find "$HOME/.config/acli" ! -user agent)" ]'
+}
+
 echo "== installs"
-check "acli's config is absent or owned by agent before the first acli run" \
-  '[ ! -e "$HOME/.config/acli" ] || [ "$(stat -c %U "$HOME/.config/acli")" = agent ]'
 check "acli runs for agent" 'acli --version'
 check "twg is 1.6.1" 'twg --version | grep -q "1\.6\.1"'
 
@@ -105,6 +124,12 @@ check "the site answers 200" \
 reached "api.atlassian.com is reached" "-X POST https://api.atlassian.com/graphql"
 blocked "plain HTTP to the site is blocked" "http://$site/"
 blocked "another atlassian.net site is blocked" "https://other-site-f.atlassian.net/"
+
+echo "== startup hook"
+startup 1 ""
+sbx stop "$name" >>"$log" 2>&1
+sbx exec "$name" true >>"$log" 2>&1
+startup 2 " (after stop and start)"
 
 [ "$fails" -eq 0 ] || { echo "== $fails failed; the log:"; tail -40 "$log"; }
 [ "$fails" -eq 0 ]
